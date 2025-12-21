@@ -302,8 +302,14 @@ function isDateInShowerPeriod(month, day, shower) {
 
 // Calculate days to peak
 function getDaysToPeak(currentMonth, currentDay, peak) {
-    const now = new Date(2024, currentMonth - 1, currentDay);
-    const peakDate = new Date(2024, peak.month - 1, peak.day);
+    const currentYear = new Date().getFullYear();
+    const now = new Date(currentYear, currentMonth - 1, currentDay);
+    const peakDate = new Date(currentYear, peak.month - 1, peak.day);
+    
+    // Handle year wrap-around for showers early in the year
+    if (peak.month < currentMonth || (peak.month === currentMonth && peak.day < currentDay)) {
+        peakDate.setFullYear(currentYear + 1);
+    }
     
     const diffTime = peakDate - now;
     const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
@@ -397,30 +403,6 @@ function createRadialChart(dayGroups) {
     
     // Prepare data for radial chart (polar area chart)
     const days = Object.keys(dayGroups);
-    const datasets = [];
-    
-    // Calculate average rating for each day
-    days.forEach((day, dayIndex) => {
-        const dayRatings = dayGroups[day];
-        
-        // Get hourly averages for night hours (most relevant for viewing)
-        const nightRatings = dayRatings.filter(r => {
-            const hour = r.date.getHours();
-            return hour >= 20 || hour < 6;
-        });
-        
-        const avgRating = nightRatings.length > 0 
-            ? nightRatings.reduce((sum, r) => sum + r.rating, 0) / nightRatings.length
-            : dayRatings.reduce((sum, r) => sum + r.rating, 0) / dayRatings.length;
-        
-        datasets.push({
-            label: day,
-            data: [avgRating],
-            backgroundColor: getRatingColor(avgRating, 0.6),
-            borderColor: getRatingColor(avgRating, 1),
-            borderWidth: 2
-        });
-    });
     
     // Create chart
     viewingChart = new Chart(ctx, {
