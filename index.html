@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Meteor Shower Viewing Planner</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🌠 Meteor Shower Viewing Planner</h1>
+            <p class="subtitle">Find the best times to view meteor showers at your location</p>
+        </header>
+
+        <div class="search-section">
+            <div class="input-group">
+                <input type="text" id="locationInput" placeholder="Enter your location (e.g., London, UK)" />
+                <button id="searchBtn" onclick="searchLocation()">Search</button>
+            </div>
+            <div id="errorMessage" class="error-message"></div>
+        </div>
+
+        <div id="loadingSpinner" class="loading-spinner" style="display: none;">
+            <div class="spinner"></div>
+            <p>Loading weather data...</p>
+        </div>
+
+        <div id="resultsSection" class="results-section" style="display: none;">
+            <div class="location-info">
+                <h2 id="locationName"></h2>
+                <p id="coordinates"></p>
+            </div>
+
+            <div class="chart-container">
+                <h3>Best Viewing Times (Next 7 Days)</h3>
+                <p class="chart-description">
+                    This radial chart shows viewing quality ratings based on weather conditions and meteor shower activity.
+                    <br>Select a specific meteor shower above to see forecasts optimized for that event.
+                </p>
+                <div class="canvas-wrapper">
+                    <canvas id="viewingChart"></canvas>
+                </div>
+            </div>
+
+            <div class="legend-section">
+                <h3>Rating Scale</h3>
+                <div class="legend-items">
+                    <div class="legend-item">
+                        <div class="legend-color excellent"></div>
+                        <span>Excellent (90-100): Clear skies, perfect viewing</span>
+                    </div>
+                    <div class="legend-item">
+                        <div class="legend-color good"></div>
+                        <span>Good (70-89): Mostly clear, good viewing</span>
+                    </div>
+                    <div class="legend-item">
+                        <div class="legend-color fair"></div>
+                        <span>Fair (50-69): Partly cloudy, fair viewing</span>
+                    </div>
+                    <div class="legend-item">
+                        <div class="legend-color poor"></div>
+                        <span>Poor (0-49): Cloudy, poor viewing</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="info-section">
+                <h3>About Meteor Shower Viewing</h3>
+                <p>
+                    The viewing quality rating is calculated based on:
+                </p>
+                <ul>
+                    <li><strong>Cloud Cover:</strong> Less cloud coverage means better visibility of meteors</li>
+                    <li><strong>Visibility:</strong> Clear atmospheric conditions improve viewing</li>
+                    <li><strong>Time of Day:</strong> Night hours (sunset to sunrise) are ideal for meteor viewing</li>
+                    <li><strong>Shower Activity:</strong> Peak dates and radiant altitude affect meteor rates</li>
+                </ul>
+                <p class="note">
+                    <strong>Tip:</strong> For best results, select a specific meteor shower to see when it will be most active at your location. The best viewing times are typically after midnight when the Earth is rotating into the meteor stream.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        <p>Weather data provided by <a href="https://open-meteo.com/" target="_blank">Open-Meteo</a></p>
+        <p>Location data provided by <a href="https://nominatim.openstreetmap.org/" target="_blank">OpenStreetMap Nominatim</a></p>
+    </footer>
+
+    <script src="script.js"></script>
+</body>
+</html>
