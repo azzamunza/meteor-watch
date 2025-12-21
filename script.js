@@ -1,7 +1,86 @@
 let viewingChart = null;
+let currentCoords = null;
+let currentWeatherData = null;
+let selectedShower = null;
+
+// Major meteor showers database with peak dates and radiant coordinates
+const meteorShowers = {
+    quadrantids: {
+        name: "Quadrantids",
+        peak: { month: 1, day: 3 }, // January 3-4
+        duration: { start: { month: 12, day: 28 }, end: { month: 1, day: 12 } },
+        zhr: 120, // Zenithal Hourly Rate
+        radiant: { ra: 230, dec: 49 }, // Right ascension and declination
+        description: "Strong shower with bright meteors, best after midnight"
+    },
+    lyrids: {
+        name: "Lyrids",
+        peak: { month: 4, day: 22 }, // April 22-23
+        duration: { start: { month: 4, day: 16 }, end: { month: 4, day: 25 } },
+        zhr: 18,
+        radiant: { ra: 271, dec: 34 },
+        description: "Reliable shower producing bright dust trails"
+    },
+    eta_aquarids: {
+        name: "Eta Aquarids",
+        peak: { month: 5, day: 6 }, // May 6-7
+        duration: { start: { month: 4, day: 19 }, end: { month: 5, day: 28 } },
+        zhr: 50,
+        radiant: { ra: 338, dec: -1 },
+        description: "Fast meteors from Halley's Comet, best before dawn"
+    },
+    perseids: {
+        name: "Perseids",
+        peak: { month: 8, day: 12 }, // August 12-13
+        duration: { start: { month: 7, day: 17 }, end: { month: 8, day: 24 } },
+        zhr: 100,
+        radiant: { ra: 48, dec: 58 },
+        description: "Most popular shower with bright meteors and fireballs"
+    },
+    draconids: {
+        name: "Draconids",
+        peak: { month: 10, day: 8 }, // October 8-9
+        duration: { start: { month: 10, day: 6 }, end: { month: 10, day: 10 } },
+        zhr: 10,
+        radiant: { ra: 262, dec: 54 },
+        description: "Best viewed in early evening, variable activity"
+    },
+    orionids: {
+        name: "Orionids",
+        peak: { month: 10, day: 21 }, // October 21-22
+        duration: { start: { month: 10, day: 2 }, end: { month: 11, day: 7 } },
+        zhr: 20,
+        radiant: { ra: 95, dec: 16 },
+        description: "Fast meteors from Halley's Comet"
+    },
+    leonids: {
+        name: "Leonids",
+        peak: { month: 11, day: 17 }, // November 17-18
+        duration: { start: { month: 11, day: 6 }, end: { month: 11, day: 30 } },
+        zhr: 15,
+        radiant: { ra: 152, dec: 22 },
+        description: "Fast meteors, occasionally produces storms"
+    },
+    geminids: {
+        name: "Geminids",
+        peak: { month: 12, day: 14 }, // December 13-14
+        duration: { start: { month: 12, day: 4 }, end: { month: 12, day: 17 } },
+        zhr: 120,
+        radiant: { ra: 112, dec: 33 },
+        description: "Brightest and most reliable shower of the year"
+    },
+    ursids: {
+        name: "Ursids",
+        peak: { month: 12, day: 22 }, // December 22-23
+        duration: { start: { month: 12, day: 17 }, end: { month: 12, day: 26 } },
+        zhr: 10,
+        radiant: { ra: 217, dec: 76 },
+        description: "Minor shower, best just before dawn"
+    }
+};
 
 // Search for location and get weather data
-async function searchLocation() {
+async function searchLocation(showerId = null) {
     const locationInput = document.getElementById('locationInput');
     const location = locationInput.value.trim();
     
@@ -14,24 +93,52 @@ async function searchLocation() {
     showLoading();
     hideResults();
     
+    selectedShower = showerId;
+    
     try {
         // Geocode the location
         const coords = await geocodeLocation(location);
+        currentCoords = coords;
         
         // Get weather data
         const weatherData = await getWeatherData(coords.lat, coords.lon);
+        currentWeatherData = weatherData;
         
         // Calculate viewing ratings
-        const viewingRatings = calculateViewingRatings(weatherData);
+        const viewingRatings = calculateViewingRatings(weatherData, coords.lat, showerId);
         
         // Display results
-        displayResults(coords, viewingRatings);
+        displayResults(coords, viewingRatings, showerId);
         
     } catch (error) {
         showError(error.message);
     } finally {
         hideLoading();
     }
+}
+
+// Filter by meteor shower
+function filterByShower(showerId) {
+    if (!currentCoords || !currentWeatherData) {
+        showError('Please search for a location first');
+        return;
+    }
+    
+    selectedShower = showerId;
+    
+    // Update active button state
+    document.querySelectorAll('.shower-btn').forEach(btn => {
+        btn.classList.remove('active');
+    });
+    if (showerId) {
+        document.querySelector(`[data-shower="${showerId}"]`)?.classList.add('active');
+    } else {
+        document.querySelector('.shower-btn[data-shower="all"]')?.classList.add('active');
+    }
+    
+    // Recalculate and display
+    const viewingRatings = calculateViewingRatings(currentWeatherData, currentCoords.lat, showerId);
+    displayResults(currentCoords, viewingRatings, showerId);
 }
 
 // Geocode location using OpenStreetMap Nominatim API
@@ -76,7 +183,7 @@ async function getWeatherData(lat, lon) {
 }
 
 // Calculate viewing ratings based on weather conditions
-function calculateViewingRatings(weatherData) {
+function calculateViewingRatings(weatherData, latitude, showerId = null) {
     const hourly = weatherData.hourly;
     const times = hourly.time;
     const cloudCover = hourly.cloud_cover;
@@ -115,24 +222,138 @@ function calculateViewingRatings(weatherData) {
         
         rating = Math.min(100, rating + timeBonus);
         
+        // Apply meteor shower specific adjustments
+        if (showerId && meteorShowers[showerId]) {
+            const shower = meteorShowers[showerId];
+            const showerBonus = calculateShowerBonus(date, hour, latitude, shower);
+            rating = Math.min(100, rating + showerBonus);
+        }
+        
         return {
             time: time,
             date: date,
             rating: Math.round(rating),
             cloudCover: cloudCover[index],
-            visibility: visibilityKm.toFixed(1)
+            visibility: visibilityKm.toFixed(1),
+            shower: showerId
         };
     });
     
     return ratings;
 }
 
+// Calculate bonus based on meteor shower activity and radiant altitude
+function calculateShowerBonus(date, hour, latitude, shower) {
+    let bonus = 0;
+    
+    // Check if date is within shower period
+    const currentMonth = date.getMonth() + 1;
+    const currentDay = date.getDate();
+    
+    const isActive = isDateInShowerPeriod(currentMonth, currentDay, shower);
+    
+    if (!isActive) {
+        return -20; // Penalty if shower is not active
+    }
+    
+    // Check if near peak
+    const daysToPeak = getDaysToPeak(currentMonth, currentDay, shower.peak);
+    
+    if (daysToPeak === 0) {
+        bonus += 15; // Peak night bonus
+    } else if (Math.abs(daysToPeak) <= 1) {
+        bonus += 10; // Near peak bonus
+    } else if (Math.abs(daysToPeak) <= 3) {
+        bonus += 5; // Within peak period
+    }
+    
+    // Calculate radiant altitude (simplified)
+    // Higher altitude = better viewing
+    const radiantAltitude = calculateRadiantAltitude(hour, latitude, shower.radiant);
+    
+    if (radiantAltitude > 50) {
+        bonus += 10; // Radiant high in sky
+    } else if (radiantAltitude > 30) {
+        bonus += 5; // Radiant at good altitude
+    } else if (radiantAltitude < 0) {
+        bonus -= 30; // Radiant below horizon
+    }
+    
+    return bonus;
+}
+
+// Check if date is within shower active period
+function isDateInShowerPeriod(month, day, shower) {
+    const start = shower.duration.start;
+    const end = shower.duration.end;
+    
+    // Handle year-crossing showers (like Quadrantids)
+    if (start.month > end.month) {
+        return (month > start.month || month < end.month) ||
+               (month === start.month && day >= start.day) ||
+               (month === end.month && day <= end.day);
+    }
+    
+    // Normal case
+    return (month > start.month && month < end.month) ||
+           (month === start.month && day >= start.day) ||
+           (month === end.month && day <= end.day);
+}
+
+// Calculate days to peak
+function getDaysToPeak(currentMonth, currentDay, peak) {
+    const now = new Date(2024, currentMonth - 1, currentDay);
+    const peakDate = new Date(2024, peak.month - 1, peak.day);
+    
+    const diffTime = peakDate - now;
+    const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+    
+    return diffDays;
+}
+
+// Simplified radiant altitude calculation
+function calculateRadiantAltitude(hour, latitude, radiant) {
+    // This is a simplified calculation
+    // In reality, you'd need more complex astronomical calculations
+    
+    // Convert hour to hour angle (0-24 maps to 0-360 degrees)
+    const hourAngle = (hour - 12) * 15; // 15 degrees per hour
+    
+    // Simplified altitude formula
+    // altitude = sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(HA)
+    const latRad = latitude * Math.PI / 180;
+    const decRad = radiant.dec * Math.PI / 180;
+    const haRad = hourAngle * Math.PI / 180;
+    
+    const sinAlt = Math.sin(latRad) * Math.sin(decRad) + 
+                   Math.cos(latRad) * Math.cos(decRad) * Math.cos(haRad);
+    
+    const altitude = Math.asin(sinAlt) * 180 / Math.PI;
+    
+    return altitude;
+}
+
 // Display results with radial chart
-function displayResults(coords, ratings) {
+function displayResults(coords, ratings, showerId = null) {
     // Update location info
     document.getElementById('locationName').textContent = coords.name;
     document.getElementById('coordinates').textContent = 
         `Latitude: ${coords.lat.toFixed(4)}°, Longitude: ${coords.lon.toFixed(4)}°`;
+    
+    // Show shower selector
+    displayShowerSelector(showerId);
+    
+    // Update chart title based on selected shower
+    const chartTitle = document.querySelector('.chart-container h3');
+    if (showerId && meteorShowers[showerId]) {
+        chartTitle.textContent = `${meteorShowers[showerId].name} Viewing Forecast (Next 7 Days)`;
+        
+        // Show shower info
+        displayShowerInfo(showerId);
+    } else {
+        chartTitle.textContent = 'Best Viewing Times (Next 7 Days)';
+        hideShowerInfo();
+    }
     
     // Group ratings by day
     const dayGroups = groupByDay(ratings);
@@ -296,6 +517,93 @@ function getRatingColor(rating, alpha) {
         return `rgba(255, 193, 7, ${alpha})`; // Yellow - Fair
     } else {
         return `rgba(244, 67, 54, ${alpha})`; // Red - Poor
+    }
+}
+
+// Display meteor shower selector buttons
+function displayShowerSelector(selectedId) {
+    let selectorDiv = document.getElementById('showerSelector');
+    
+    if (!selectorDiv) {
+        // Create selector if it doesn't exist
+        selectorDiv = document.createElement('div');
+        selectorDiv.id = 'showerSelector';
+        selectorDiv.className = 'shower-selector';
+        
+        const resultsSection = document.getElementById('resultsSection');
+        const locationInfo = document.querySelector('.location-info');
+        locationInfo.parentNode.insertBefore(selectorDiv, locationInfo.nextSibling);
+    }
+    
+    // Create buttons HTML
+    let html = '<h3>Select Meteor Shower</h3><div class="shower-buttons">';
+    html += `<button class="shower-btn ${!selectedId ? 'active' : ''}" data-shower="all" onclick="filterByShower(null)">All Conditions</button>`;
+    
+    Object.keys(meteorShowers).forEach(id => {
+        const shower = meteorShowers[id];
+        const isActive = id === selectedId ? 'active' : '';
+        html += `<button class="shower-btn ${isActive}" data-shower="${id}" onclick="filterByShower('${id}')">${shower.name}</button>`;
+    });
+    
+    html += '</div>';
+    selectorDiv.innerHTML = html;
+}
+
+// Display shower-specific information
+function displayShowerInfo(showerId) {
+    const shower = meteorShowers[showerId];
+    let infoDiv = document.getElementById('showerInfo');
+    
+    if (!infoDiv) {
+        infoDiv = document.createElement('div');
+        infoDiv.id = 'showerInfo';
+        infoDiv.className = 'shower-info';
+        
+        const chartContainer = document.querySelector('.chart-container');
+        chartContainer.appendChild(infoDiv);
+    }
+    
+    const peakDateStr = new Date(2024, shower.peak.month - 1, shower.peak.day).toLocaleDateString('en-US', {
+        month: 'long',
+        day: 'numeric'
+    });
+    
+    const durationStart = new Date(2024, shower.duration.start.month - 1, shower.duration.start.day).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric'
+    });
+    
+    const durationEnd = new Date(2024, shower.duration.end.month - 1, shower.duration.end.day).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric'
+    });
+    
+    infoDiv.innerHTML = `
+        <div class="shower-details">
+            <h4>About ${shower.name}</h4>
+            <p class="shower-description">${shower.description}</p>
+            <div class="shower-stats">
+                <div class="stat">
+                    <strong>Peak Date:</strong> ${peakDateStr}
+                </div>
+                <div class="stat">
+                    <strong>Active Period:</strong> ${durationStart} - ${durationEnd}
+                </div>
+                <div class="stat">
+                    <strong>ZHR:</strong> ${shower.zhr} meteors/hour (under ideal conditions)
+                </div>
+            </div>
+        </div>
+    `;
+    
+    infoDiv.style.display = 'block';
+}
+
+// Hide shower info
+function hideShowerInfo() {
+    const infoDiv = document.getElementById('showerInfo');
+    if (infoDiv) {
+        infoDiv.style.display = 'none';
     }
 }
 
