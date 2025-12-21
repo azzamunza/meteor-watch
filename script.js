@@ -545,17 +545,19 @@ function displayShowerInfo(showerId) {
         chartContainer.appendChild(infoDiv);
     }
     
-    const peakDateStr = new Date(2024, shower.peak.month - 1, shower.peak.day).toLocaleDateString('en-US', {
+    const currentYear = new Date().getFullYear();
+    
+    const peakDateStr = new Date(currentYear, shower.peak.month - 1, shower.peak.day).toLocaleDateString('en-US', {
         month: 'long',
         day: 'numeric'
     });
     
-    const durationStart = new Date(2024, shower.duration.start.month - 1, shower.duration.start.day).toLocaleDateString('en-US', {
+    const durationStart = new Date(currentYear, shower.duration.start.month - 1, shower.duration.start.day).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric'
     });
     
-    const durationEnd = new Date(2024, shower.duration.end.month - 1, shower.duration.end.day).toLocaleDateString('en-US', {
+    const durationEnd = new Date(currentYear, shower.duration.end.month - 1, shower.duration.end.day).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric'
     });
