@@ -188,6 +188,8 @@ function calculateViewingRatings(weatherData, latitude, showerId = null) {
     const times = hourly.time;
     const cloudCover = hourly.cloud_cover;
     const visibility = hourly.visibility;
+    const shower = meteorShowers[showerId];
+    const neverRises = shower && !canRadiantRise(latitude, shower.radiant);
     
     const ratings = times.map((time, index) => {
         const date = new Date(time);
@@ -222,13 +224,13 @@ function calculateViewingRatings(weatherData, latitude, showerId = null) {
         
         rating = Math.min(100, rating + timeBonus);
         
-        // Apply meteor shower specific adjustments
-        if (showerId && meteorShowers[showerId]) {
-            const shower = meteorShowers[showerId];
-            const showerBonus = calculateShowerBonus(date, hour, latitude, shower);
-            rating = Math.min(100, rating + showerBonus);
+        if (shower) {
+            const active = isDateInShowerPeriod(date.getMonth() + 1, date.getDate(), shower);
+            rating = neverRises || !active
+                ? 0
+                : Math.max(0, Math.min(100, rating + calculateShowerBonus(date, hour, latitude, shower)));
         }
-        
+
         return {
             time: time,
             date: date,
@@ -246,19 +248,8 @@ function calculateViewingRatings(weatherData, latitude, showerId = null) {
 function calculateShowerBonus(date, hour, latitude, shower) {
     let bonus = 0;
     
-    // Check if date is within shower period
-    const currentMonth = date.getMonth() + 1;
-    const currentDay = date.getDate();
-    
-    const isActive = isDateInShowerPeriod(currentMonth, currentDay, shower);
-    
-    if (!isActive) {
-        return -20; // Penalty if shower is not active
-    }
-    
-    // Check if near peak
-    const daysToPeak = getDaysToPeak(currentMonth, currentDay, shower.peak);
-    
+    const daysToPeak = getDaysToPeak(date, shower.peak);
+
     if (daysToPeak === 0) {
         bonus += 15; // Peak night bonus
     } else if (Math.abs(daysToPeak) <= 1) {
@@ -284,37 +275,30 @@ function calculateShowerBonus(date, hour, latitude, shower) {
 
 // Check if date is within shower active period
 function isDateInShowerPeriod(month, day, shower) {
-    const start = shower.duration.start;
-    const end = shower.duration.end;
-    
-    // Handle year-crossing showers (like Quadrantids)
-    if (start.month > end.month) {
-        return (month > start.month || month < end.month) ||
-               (month === start.month && day >= start.day) ||
-               (month === end.month && day <= end.day);
-    }
-    
-    // Normal case
-    return (month > start.month && month < end.month) ||
-           (month === start.month && day >= start.day) ||
-           (month === end.month && day <= end.day);
+    const key = (m, d) => m * 100 + d;
+    const start = key(shower.duration.start.month, shower.duration.start.day);
+    const end = key(shower.duration.end.month, shower.duration.end.day);
+    const current = key(month, day);
+    return start <= end
+        ? current >= start && current <= end
+        : current >= start || current <= end;
 }
 
-// Calculate days to peak
-function getDaysToPeak(currentMonth, currentDay, peak) {
-    const currentYear = new Date().getFullYear();
-    const now = new Date(currentYear, currentMonth - 1, currentDay);
-    const peakDate = new Date(currentYear, peak.month - 1, peak.day);
-    
-    // Handle year wrap-around for showers early in the year
-    if (peak.month < currentMonth || (peak.month === currentMonth && peak.day < currentDay)) {
-        peakDate.setFullYear(currentYear + 1);
-    }
-    
-    const diffTime = peakDate - now;
-    const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-    
-    return diffDays;
+// Signed distance to the nearest annual peak; use calendar days, not elapsed local hours.
+function getDaysToPeak(date, peak) {
+    const year = date.getFullYear();
+    const day = Date.UTC(year, date.getMonth(), date.getDate());
+    const distances = [-1, 0, 1].map(offset =>
+        (Date.UTC(year + offset, peak.month - 1, peak.day) - day) / 86400000
+    );
+    return distances.reduce((nearest, next) =>
+        Math.abs(next) < Math.abs(nearest) ? next : nearest
+    );
+}
+
+// Maximum geometric altitude at upper culmination, independent of time of day.
+function canRadiantRise(latitude, radiant) {
+    return 90 - Math.abs(latitude - radiant.dec) > 0;
 }
 
 // Simplified radiant altitude calculation
@@ -361,12 +345,26 @@ function displayResults(coords, ratings, showerId = null) {
         hideShowerInfo();
     }
     
-    // Group ratings by day
-    const dayGroups = groupByDay(ratings);
-    
-    // Create radial chart
-    createRadialChart(dayGroups);
-    
+    const shower = meteorShowers[showerId];
+    const notVisible = shower && !canRadiantRise(coords.lat, shower.radiant);
+    const notActive = shower && !ratings.some(({ date }) =>
+        isDateInShowerPeriod(date.getMonth() + 1, date.getDate(), shower)
+    );
+    const status = document.getElementById('forecastStatus');
+    status.textContent = notVisible ? 'Not visible from this location: the radiant never rises above the horizon.'
+        : notActive ? 'This shower is not active during the forecast period.' : '';
+    const canvas = document.getElementById('viewingChart');
+    canvas.hidden = Boolean(status.textContent);
+
+    if (canvas.hidden) {
+        if (viewingChart) {
+            viewingChart.destroy();
+            viewingChart = null;
+        }
+    } else {
+        createRadialChart(groupByDay(ratings));
+    }
+
     // Show results section
     showResults();
 }
