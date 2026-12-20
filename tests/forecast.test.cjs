@@ -15,7 +15,7 @@ function weather(time = times, cloud = 0, visibility = 24000, timezone = 'UTC') 
     return { timezone, hourly: { time, cloud_cover: time.map(() => cloud), visibility: time.map(() => visibility) } };
 }
 function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Perth')) {
-    const elements = new Map(), charts = [];
+    const elements = new Map(), charts = [], plannerCharts = [];
     const create = () => ({
         value: 'Test city', textContent: '', style: {}, children: [],
         replaceChildren() { this.children = []; },
@@ -23,15 +23,20 @@ function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Pert
         classList: { add() {}, remove() {} }
     });
     const element = id => {
-        if (!elements.has(id)) elements.set(id, create());
+        if (!elements.has(id)) elements.set(id, { ...create(), id, value: id === 'locationInput' ? 'Test city' : '' });
         return elements.get(id);
     };
+    class FixtureDate extends Date {
+        constructor(...args) { super(...(args.length ? args : [FixtureDate.now()])); }
+        static now() { return Date.UTC(2026, 11, 20, 6); }
+    }
     const context = vm.createContext({
-        Astronomy, Date, fixture, coords,
+        Astronomy, Date: FixtureDate, fixture, coords,
         document: { getElementById: element, querySelector: element,
             createElement: create, addEventListener() {} },
         Chart: class {
-            constructor(_, config) { this.config = config; charts.push(this); }
+            constructor(target, config) { this.config = config;
+                (target.id === 'planningChart' ? plannerCharts : charts).push(this); }
             destroy() { this.destroyed = true; }
         },
         fetch: async url => ({ ok: true, json: async () =>
@@ -39,7 +44,7 @@ function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Pert
                 : [{ display_name: 'Test city', lat: coords.lat, lon: coords.lon }] })
     });
     vm.runInContext(script, context);
-    return { run: expression => vm.runInContext(expression, context), element, charts };
+    return { run: expression => vm.runInContext(expression, context), element, charts, plannerCharts };
 }
 
 test('Perth search renders hourly bars and Ursids remain zero in clear weather', async () => {
@@ -104,4 +109,38 @@ test('same-month and year-crossing date boundaries stay inclusive', () => {
     ]) assert.equal(run(`isDateInShowerPeriod(${month}, ${day}, meteorShowers.${name})`), expected);
     assert.equal(run('getDaysToPeak({year:2026, month:12, day:23}, meteorShowers.ursids.peak)'), -1);
     assert.equal(run('getDaysToPeak({year:2026, month:12, day:31}, meteorShowers.quadrantids.peak)'), 3);
+});
+
+test('weather forecast and adjustable clear-sky planner are separate charts', async () => {
+    const app = load(perth);
+    await app.run('searchLocation()');
+    const count = app.charts.length;
+    assert.equal(app.plannerCharts[0].config.data.labels.length, 7);
+    app.element('planStart').value = '2027-05-01';
+    app.element('planRange').value = 'month';
+    app.run('renderPlanningChart()');
+    assert.equal(app.charts.length, count);
+    assert.equal(app.plannerCharts[1].config.data.labels.length, 30);
+    assert.equal(app.plannerCharts[1].config.data.labels[0], '1 May 2027');
+    assert.ok(app.plannerCharts[1].config.data.datasets[0].data.some(rate => rate > 0));
+    assert.match(app.element('planSummary').textContent, /Best clear-sky hour/);
+    app.element('planRange').value = 'year';
+    app.run('renderPlanningChart()');
+    assert.equal(app.plannerCharts[2].config.data.labels.length, 53);
+    assert.match(app.element('planGrouping').textContent, /7-day block/);
+});
+
+test('year uses local date buckets and preserves zero for a never-visible shower', () => {
+    const { run } = load(perth);
+    const year = run("planningWindow('2027-01-01', 'year', 'Australia/Perth', coords, 'ursids', 0)");
+    assert.equal(year.length, 53);
+    assert.equal(year[0].start, '2027-01-01');
+    assert.equal(year.at(-1).end, '2027-12-31');
+    assert.ok(year.every(bucket => bucket.best.rate === 0));
+});
+
+test('planning dates handle DST and half-hour timezones', () => {
+    const { run } = load(perth);
+    assert.equal(run("localMidnight('2027-03-15', 'America/New_York') - localMidnight('2027-03-14', 'America/New_York')"), 23 * 3600000);
+    assert.equal(run("new Date(localMidnight('2027-01-01', 'Australia/Adelaide')).toISOString()"), '2026-12-31T13:30:00.000Z');
 });

@@ -1,4 +1,7 @@
 let viewingChart = null;
+let planningChart = null;
+let planningShower = null;
+const planningCache = new Map();
 let currentCoords = null;
 let currentWeatherData = null;
 let hourlyForecast = [];
@@ -103,6 +106,8 @@ async function searchLocation(showerId = null) {
         // Get weather data
         const weatherData = await getWeatherData(coords.lat, coords.lon);
         currentWeatherData = weatherData;
+        planningCache.clear();
+        document.getElementById('planStart').value = '';
         
         // Calculate viewing ratings
         const viewingRatings = calculateHourlyRates(weatherData, coords, showerId);
@@ -172,7 +177,7 @@ async function getWeatherData(lat, lon) {
 }
 
 // Estimate a count, not a cloud score or a probability.
-function calculateHourlyRates(weather, coords, showerId = null) {
+function calculateHourlyRates(weather, coords, showerId = null, { clearSky = false } = {}) {
     const hourly = weather.hourly;
     if (!hourly?.time?.length) throw new Error('No hourly forecast is currently available.');
     if (typeof Astronomy === 'undefined') throw new Error('Sky calculations did not load. Please refresh.');
@@ -208,7 +213,8 @@ function calculateHourlyRates(weather, coords, showerId = null) {
         }, 0);
         if (!potential) return result;
 
-        const cloud = hourly.cloud_cover?.[index], visibility = hourly.visibility?.[index];
+        const cloud = clearSky ? 0 : hourly.cloud_cover?.[index];
+        const visibility = clearSky ? 24000 : hourly.visibility?.[index];
         if (!Number.isFinite(cloud) || !Number.isFinite(visibility)) return { ...result, rate: null };
         const moon = bodyAltitude('Moon', middle, site);
         const phase = moon > 0 ? Astronomy.Illumination('Moon', middle).phase_fraction : 0;
@@ -298,8 +304,10 @@ function displayResults(coords, forecast, showerId = null) {
         picker.appendChild(option);
     }
     picker.value = ranked[0]?.dayKey || forecast[0].dayKey;
-    renderHourlyChart();
     showResults();
+    renderHourlyChart();
+    planningShower = showerId;
+    renderPlanningChart();
 }
 
 function renderHourlyChart() {
@@ -343,6 +351,146 @@ function renderHourlyChart() {
     const missing = hours.filter(hour => hour.rate === null).length;
     document.getElementById('forecastCoverage').textContent = missing
         ? `${missing} hour${missing === 1 ? '' : 's'} without enough weather data to estimate.` : '';
+}
+
+// Calendar helpers operate on local date keys, not a fixed number of hours.
+// This keeps the period labels correct when daylight saving starts or ends.
+const planningRanges = {
+    week: { days: 7, bucketDays: 1 },
+    month: { days: 30, bucketDays: 1 },
+    year: { days: 365, bucketDays: 7 }
+};
+const dayMs = 86400000;
+
+function localDateKey(date, timezone) {
+    const format = new Intl.DateTimeFormat('en-GB', {
+        timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'
+    });
+    const fields = Object.fromEntries(format.formatToParts(date).map(p => [p.type, p.value]));
+    return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
+function addCalendarDays(key, days) {
+    return new Date(Date.parse(key + 'T00:00:00Z') + days * dayMs).toISOString().slice(0, 10);
+}
+
+function localMidnight(key, timezone) {
+    const midnightAsUtc = Date.parse(key + 'T00:00:00Z');
+    const format = new Intl.DateTimeFormat('en', { timeZone: timezone, timeZoneName: 'shortOffset' });
+    let guess = midnightAsUtc;
+    for (let i = 0; i < 3; i++) {
+        const text = format.formatToParts(new Date(guess)).find(part => part.type === 'timeZoneName').value;
+        const match = text.match(/^GMT([+-])(\d+)(?::(\d+))?$/);
+        const offset = match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3] || 0)) : 0;
+        const next = midnightAsUtc - offset * 60000;
+        if (next === guess) break;
+        guess = next;
+    }
+    return guess;
+}
+
+function planningWindow(startKey, rangeKey, timezone, coords, showerId, now = Date.now()) {
+    const { days, bucketDays } = planningRanges[rangeKey];
+    const endKey = addCalendarDays(startKey, days);
+    const end = localMidnight(endKey, timezone);
+    const first = localMidnight(startKey, timezone);
+    const time = [];
+    for (let t = first; t < end; t += 3600000) {
+        if (t + 3600000 > now) time.push(t / 1000);
+    }
+    const hours = time.length
+        ? calculateHourlyRates({ timezone, hourly: { time } }, coords, showerId, { clearSky: true })
+        : [];
+    const buckets = [];
+    for (let i = 0; i < days; i += bucketDays) {
+        const start = addCalendarDays(startKey, i);
+        const end = addCalendarDays(startKey, Math.min(days, i + bucketDays) - 1);
+        buckets.push({ start, end, best: null });
+    }
+    for (const hour of hours) {
+        const dayIndex = Math.round((Date.parse(hour.dayKey) - Date.parse(startKey)) / dayMs);
+        const bucket = buckets[Math.floor(dayIndex / bucketDays)];
+        if (bucket && (!bucket.best || hour.rate > bucket.best.rate)) bucket.best = hour;
+    }
+    return buckets;
+}
+
+function renderPlanningChart() {
+    if (!currentCoords || !currentWeatherData) return;
+    const startInput = document.getElementById('planStart');
+    const timezone = forecastTimezone;
+    const today = localDateKey(new Date(), timezone);
+    startInput.min = today;
+    if (!startInput.value || startInput.value < today) startInput.value = today;
+    const range = document.getElementById('planRange').value || 'week';
+    const key = [startInput.value, range, planningShower || 'all'].join('|');
+    let buckets = planningCache.get(key);
+    if (!buckets) {
+        buckets = planningWindow(startInput.value, range, timezone, currentCoords, planningShower);
+        // Keep the cache small even if someone explores many dates.
+        if (planningCache.size >= 12) planningCache.clear();
+        planningCache.set(key, buckets);
+    }
+
+    const dateLabel = new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+    const hourLabel = new Intl.DateTimeFormat('en-AU', {
+        timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short'
+    });
+    const label = date => dateLabel.format(new Date(date + 'T00:00:00Z'));
+    const bucketLabels = buckets.map(bucket => bucket.start === bucket.end
+        ? label(bucket.start) : `${label(bucket.start)} – ${label(bucket.end)}`);
+    const best = buckets.reduce((winner, bucket) =>
+        bucket.best && (!winner || bucket.best.rate > winner.rate) ? bucket.best : winner, null);
+    const neverRises = planningShower && !canRadiantRise(currentCoords.lat, meteorShowers[planningShower].radiant);
+    document.getElementById('planSummary').textContent = neverRises
+        ? 'This shower’s radiant never rises at this location.'
+        : best && best.rate >= 0.1
+            ? `Best clear-sky hour: ${hourLabel.format(best.date)} · about ${best.rate.toFixed(1)} meteors/hour.`
+            : 'No appreciable activity from the selected showers in this date range.';
+    document.getElementById('planGrouping').textContent = range === 'year'
+        ? 'Each bar is the strongest hour in a 7-day block.' : 'Each bar is the strongest hour on that date.';
+    document.getElementById('planHeading').textContent =
+        `Plan ahead: ${meteorShowers[planningShower]?.name || 'all tracked showers'}`;
+
+    if (planningChart) planningChart.destroy();
+    planningChart = new Chart(document.getElementById('planningChart'), {
+        type: 'bar',
+        data: { labels: bucketLabels, datasets: [{
+            label: 'Best clear-sky hour (meteors/hour)',
+            data: buckets.map(b => b.best ? Number(b.best.rate.toFixed(1)) : null),
+            backgroundColor: 'rgba(94, 76, 188, 0.75)', borderRadius: 3
+        }] },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { afterLabel: context => {
+                    const hour = buckets[context.dataIndex].best;
+                    return hour?.rate >= 0.1 ? hourLabel.format(hour.date) : 'No appreciable activity';
+                } } }
+            },
+            scales: {
+                x: { ticks: { maxTicksLimit: 6 } },
+                y: { beginAtZero: true, suggestedMax: 1, title: { display: true, text: 'Meteors/hour' } }
+            }
+        }
+    });
+
+    const table = document.getElementById('planTable');
+    table.replaceChildren();
+    buckets.forEach((bucket, index) => {
+        const row = document.createElement('tr');
+        const hour = bucket.best;
+        for (const value of [bucketLabels[index],
+            hour?.rate >= 0.1 ? hourLabel.format(hour.date) : '—',
+            hour ? hour.rate.toFixed(1) : '—']) {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            row.appendChild(cell);
+        }
+        table.appendChild(row);
+    });
 }
 
 function displayShowerSelector(selectedId) {

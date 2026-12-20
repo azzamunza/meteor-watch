@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Meteor Shower Viewing Planner</title>
-    <link rel="stylesheet" href="styles.css?v=hourly-1">
+    <link rel="stylesheet" href="styles.css?v=planning-1">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
     <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"
             integrity="sha384-LTVHvxfbG3XHla4Lu0C0s9U18B2sBOuzJIeOoVHm2t05SOOORvMbBMEVjXrGau9g"
@@ -59,6 +59,35 @@
                 </details>
             </div>
 
+            <section class="chart-container planning-panel" aria-labelledby="planHeading">
+                <h3 id="planHeading">Plan ahead</h3>
+                <p class="chart-description">Clear-sky estimates for future dates. Shower activity, darkness and moonlight are included; future clouds and visibility are not forecast here.</p>
+                <div class="plan-controls">
+                    <label>Range
+                        <select id="planRange" onchange="renderPlanningChart()">
+                            <option value="week">Week (7 days)</option>
+                            <option value="month">Month (30 days)</option>
+                            <option value="year">Year (365 days)</option>
+                        </select>
+                    </label>
+                    <label>Starting date
+                        <input type="date" id="planStart" onchange="renderPlanningChart()">
+                    </label>
+                </div>
+                <p id="planGrouping" class="chart-description"></p>
+                <p id="planSummary" role="status"></p>
+                <div class="canvas-wrapper hourly-canvas">
+                    <canvas id="planningChart" role="img" aria-label="Best clear-sky meteor viewing hours by date"></canvas>
+                </div>
+                <details class="hourly-table">
+                    <summary>Show the strongest hour for each bar</summary>
+                    <table>
+                        <thead><tr><th scope="col">Period</th><th scope="col">Best local hour</th><th scope="col">Meteors/hour</th></tr></thead>
+                        <tbody id="planTable"></tbody>
+                    </table>
+                </details>
+            </section>
+
             <div class="info-section">
                 <h3>How the estimate works</h3>
                 <p>We start with each tracked shower’s peak rate, reduce it away from the peak, and adjust for radiant height, twilight, moonlight, cloud and visibility. An inactive shower or one below the horizon contributes zero, even under clear skies.</p>
@@ -72,6 +101,6 @@
         <p>Location data provided by <a href="https://nominatim.openstreetmap.org/" target="_blank">OpenStreetMap Nominatim</a></p>
     </footer>
 
-    <script src="script.js?v=hourly-1"></script>
+    <script src="script.js?v=planning-1"></script>
 </body>
 </html>

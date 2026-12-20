@@ -390,3 +390,9 @@ footer p {
 .hourly-table summary { cursor: pointer; }
 .hourly-table table { margin-top: 0.5rem; border-collapse: collapse; }
 .hourly-table th, .hourly-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #ddd; }
+
+.planning-panel { padding-top: 1.25rem; border-top: 1px solid #ddd; }
+.plan-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; margin: 0.75rem 0; }
+.plan-controls label { display: grid; gap: 0.3rem; font-weight: 600; }
+.plan-controls select, .plan-controls input { padding: 0.4rem; font: inherit; }
+#planSummary { font-weight: 600; margin: 0.5rem 0; }
