@@ -1,6 +1,6 @@
 # Meteor Watch
 
-[Meteor Watch](https://meteor-watch.entangledlab.work/) estimates visible **shower meteors per hour** over the next seven days. Search for a location, choose all tracked showers or a particular shower, and compare the best forecast hours or inspect each local hour in the chart or table.
+[Meteor Watch](https://meteor-watch.entangledlab.work/) estimates visible **shower meteors per hour** over the next seven days. Search for a location, choose all tracked showers or a particular shower, and compare the best forecast hours or inspect each local hour in the chart or table. The seven-day polar chart shows each date’s strongest hourly estimate using forecast weather; tap a wedge to select that day.
 
 The **Plan ahead** chart can start on any future date and show the next 7, 30 or 365 days. Week and Month bars show the best hour per day; Year bars show the best hour in each seven-day block. This is clear-sky potential, not a long-range weather forecast. Use the separate hourly forecast when the date gets closer.
 

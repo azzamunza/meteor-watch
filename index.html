@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Meteor Shower Viewing Planner</title>
-    <link rel="stylesheet" href="styles.css?v=planning-1">
+    <link rel="stylesheet" href="styles.css?v=radar-1">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
     <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"
             integrity="sha384-LTVHvxfbG3XHla4Lu0C0s9U18B2sBOuzJIeOoVHm2t05SOOORvMbBMEVjXrGau9g"
@@ -38,12 +38,22 @@
 
             <div class="chart-container">
                 <h3>Estimated meteors per hour</h3>
-                <p class="chart-description">Each bar estimates what one observer might see in that local hour. It is not a guarantee.</p>
+
                 <p id="forecastStatus" role="status"></p>
+                <section class="weekly-panel" aria-labelledby="weeklyTitle">
+                    <h4 id="weeklyTitle">7-day radar forecast</h4>
+                    <p class="chart-description">Each wedge shows the best hourly estimate for that day, including forecast weather. Tap a wedge to select that day below.</p>
+                    <div class="canvas-wrapper weekly-canvas">
+                        <canvas id="weeklyChart" role="img" aria-label="Radar chart of the best estimated meteors per hour for each forecast date"></canvas>
+                    </div>
+                    <p id="weeklyCoverage" role="status"></p>
+                </section>
                 <section id="bestHoursSection" hidden aria-labelledby="bestHoursTitle">
                     <h4 id="bestHoursTitle">Best forecast hours</h4>
                     <ol id="bestHours"></ol>
                 </section>
+                <h4>Hourly forecast</h4>
+                <p class="chart-description">Each bar estimates what one observer might see in that local hour. It is not a guarantee.</p>
                 <label for="forecastDay">Forecast day</label>
                 <select id="forecastDay" onchange="renderHourlyChart()"></select>
                 <div class="canvas-wrapper hourly-canvas">
@@ -101,6 +111,6 @@
         <p>Location data provided by <a href="https://nominatim.openstreetmap.org/" target="_blank">OpenStreetMap Nominatim</a></p>
     </footer>
 
-    <script src="script.js?v=planning-1"></script>
+    <script src="script.js?v=radar-1"></script>
 </body>
 </html>

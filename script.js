@@ -1,4 +1,5 @@
 let viewingChart = null;
+let weeklyChart = null;
 let planningChart = null;
 let planningShower = null;
 const planningCache = new Map();
@@ -305,9 +306,76 @@ function displayResults(coords, forecast, showerId = null) {
     }
     picker.value = ranked[0]?.dayKey || forecast[0].dayKey;
     showResults();
+    renderWeeklyRadar();
     renderHourlyChart();
     planningShower = showerId;
     renderPlanningChart();
+}
+
+// Summarise the first seven forecast dates using the best modelled hour per day.
+function getWeeklyPeaks(forecast) {
+    const days = new Map();
+    for (const hour of forecast) {
+        if (!days.has(hour.dayKey) && days.size < 7) {
+            days.set(hour.dayKey, { key: hour.dayKey, date: hour.date, best: null });
+        }
+        const day = days.get(hour.dayKey);
+        if (day && hour.rate !== null && (!day.best || hour.rate > day.best.rate)) day.best = hour;
+    }
+    return [...days.values()];
+}
+
+function renderWeeklyRadar() {
+    const days = getWeeklyPeaks(hourlyForecast);
+    const dates = new Intl.DateTimeFormat('en-AU', {
+        timeZone: forecastTimezone, weekday: 'short', day: 'numeric', month: 'short'
+    });
+    const times = new Intl.DateTimeFormat('en-AU', {
+        timeZone: forecastTimezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    });
+    const colours = ['#5573cd', '#008577', '#9a57b1', '#b96b1a', '#497927', '#3d83a7', '#b04b6d'];
+    if (weeklyChart) weeklyChart.destroy();
+    weeklyChart = new Chart(document.getElementById('weeklyChart'), {
+        type: 'polarArea',
+        data: {
+            labels: days.map(day => dates.format(day.date)),
+            datasets: [{
+                label: 'Best hourly estimate',
+                data: days.map(day => day.best?.rate ?? null),
+                backgroundColor: colours.map(colour => colour + 'bb'),
+                borderColor: colours, borderWidth: 1
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: true, aspectRatio: 1,
+            scales: {
+                r: {
+                    min: 0, suggestedMax: 1,
+                    ticks: { maxTicksLimit: 5 },
+                    pointLabels: { display: true, centerPointLabels: true, color: '#30364a', font: { size: 11 } }
+                }
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: ({ dataIndex }) => {
+                    const hour = days[dataIndex].best;
+                    if (!hour) return 'Hourly estimates unavailable';
+                    return hour.rate > 0
+                        ? `Best hour: ${times.format(hour.date)} · ${hour.rate.toFixed(1)} meteors/hour`
+                        : 'No modelled shower meteors';
+                } } }
+            },
+            onClick: (_event, active) => {
+                const day = days[active[0]?.index];
+                if (!day) return;
+                document.getElementById('forecastDay').value = day.key;
+                renderHourlyChart();
+            }
+        }
+    });
+    const missing = days.filter(day => !day.best).length;
+    document.getElementById('weeklyCoverage').textContent = missing
+        ? `Hourly estimates unavailable for ${missing} forecast date${missing === 1 ? '' : 's'}.` : '';
 }
 
 function renderHourlyChart() {

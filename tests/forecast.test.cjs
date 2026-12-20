@@ -15,7 +15,7 @@ function weather(time = times, cloud = 0, visibility = 24000, timezone = 'UTC') 
     return { timezone, hourly: { time, cloud_cover: time.map(() => cloud), visibility: time.map(() => visibility) } };
 }
 function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Perth')) {
-    const elements = new Map(), charts = [], plannerCharts = [];
+    const elements = new Map(), charts = [], plannerCharts = [], radarCharts = [];
     const create = () => ({
         value: 'Test city', textContent: '', style: {}, children: [],
         replaceChildren() { this.children = []; },
@@ -36,7 +36,7 @@ function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Pert
             createElement: create, addEventListener() {} },
         Chart: class {
             constructor(target, config) { this.config = config;
-                (target.id === 'planningChart' ? plannerCharts : charts).push(this); }
+                (target.id === 'planningChart' ? plannerCharts : target.id === 'weeklyChart' ? radarCharts : charts).push(this); }
             destroy() { this.destroyed = true; }
         },
         fetch: async url => ({ ok: true, json: async () =>
@@ -44,7 +44,7 @@ function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Pert
                 : [{ display_name: 'Test city', lat: coords.lat, lon: coords.lon }] })
     });
     vm.runInContext(script, context);
-    return { run: expression => vm.runInContext(expression, context), element, charts, plannerCharts };
+    return { run: expression => vm.runInContext(expression, context), element, charts, plannerCharts, radarCharts };
 }
 
 test('Perth search renders hourly bars and Ursids remain zero in clear weather', async () => {
@@ -143,4 +143,28 @@ test('planning dates handle DST and half-hour timezones', () => {
     const { run } = load(perth);
     assert.equal(run("localMidnight('2027-03-15', 'America/New_York') - localMidnight('2027-03-14', 'America/New_York')"), 23 * 3600000);
     assert.equal(run("new Date(localMidnight('2027-01-01', 'Australia/Adelaide')).toISOString()"), '2026-12-31T13:30:00.000Z');
+});
+
+test('radar charts seven local dates and selecting a wedge updates hourly detail', async () => {
+    const start = utc(22) - 4 * 3600;
+    const time = Array.from({length: 168}, (_, i) => start + i * 3600);
+    const app = load(north, weather(time, 0, 24000, 'UTC'));
+    await app.run("searchLocation('ursids')");
+    const radar = app.radarCharts[0].config;
+    assert.equal(radar.type, 'polarArea');
+    assert.equal(radar.data.labels.length, 7);
+    assert.ok(radar.data.datasets[0].data.some(rate => rate > 0));
+    const expected = app.run('getWeeklyPeaks(hourlyForecast)[1].key');
+    radar.options.onClick(null, [{ index: 1 }]);
+    assert.equal(app.element('forecastDay').value, expected);
+    assert.equal(app.charts.length, 2);
+    assert.equal(app.plannerCharts.length, 1);
+});
+
+test('daily radar uses max hourly rate and distinguishes missing weather from zero', () => {
+    const app = load();
+    assert.equal(app.run(`JSON.stringify(getWeeklyPeaks([
+        {dayKey:'2026-12-22',rate:1.5}, {dayKey:'2026-12-22',rate:3.25},
+        {dayKey:'2026-12-23',rate:null}, {dayKey:'2026-12-24',rate:0}
+    ]).map(day=>day.best?.rate ?? null))`), '[3.25,null,0]');
 });
