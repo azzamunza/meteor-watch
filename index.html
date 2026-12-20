@@ -4,8 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Meteor Shower Viewing Planner</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=hourly-1">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+    <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"
+            integrity="sha384-LTVHvxfbG3XHla4Lu0C0s9U18B2sBOuzJIeOoVHm2t05SOOORvMbBMEVjXrGau9g"
+            crossorigin="anonymous"></script>
 </head>
 <body>
     <div class="container">
@@ -34,53 +37,32 @@
             </div>
 
             <div class="chart-container">
-                <h3>Best Viewing Times (Next 7 Days)</h3>
-                <p class="chart-description">
-                    This radial chart shows viewing quality ratings based on weather conditions and meteor shower activity.
-                    <br>Select a specific meteor shower above to see forecasts optimized for that event.
-                </p>
-                <div class="canvas-wrapper">
-                    <p id="forecastStatus" role="status"></p>
-                <canvas id="viewingChart"></canvas>
+                <h3>Estimated meteors per hour</h3>
+                <p class="chart-description">Each bar estimates what one observer might see in that local hour. It is not a guarantee.</p>
+                <p id="forecastStatus" role="status"></p>
+                <section id="bestHoursSection" hidden aria-labelledby="bestHoursTitle">
+                    <h4 id="bestHoursTitle">Best forecast hours</h4>
+                    <ol id="bestHours"></ol>
+                </section>
+                <label for="forecastDay">Forecast day</label>
+                <select id="forecastDay" onchange="renderHourlyChart()"></select>
+                <div class="canvas-wrapper hourly-canvas">
+                    <canvas id="viewingChart" role="img" aria-label="Estimated meteor count per local hour"></canvas>
                 </div>
-            </div>
-
-            <div class="legend-section">
-                <h3>Rating Scale</h3>
-                <div class="legend-items">
-                    <div class="legend-item">
-                        <div class="legend-color excellent"></div>
-                        <span>Excellent (90-100): Clear skies, perfect viewing</span>
-                    </div>
-                    <div class="legend-item">
-                        <div class="legend-color good"></div>
-                        <span>Good (70-89): Mostly clear, good viewing</span>
-                    </div>
-                    <div class="legend-item">
-                        <div class="legend-color fair"></div>
-                        <span>Fair (50-69): Partly cloudy, fair viewing</span>
-                    </div>
-                    <div class="legend-item">
-                        <div class="legend-color poor"></div>
-                        <span>Poor (0-49): Cloudy, poor viewing</span>
-                    </div>
-                </div>
+                <p id="forecastCoverage" role="status"></p>
+                <details class="hourly-table">
+                    <summary>Show all hours for this day</summary>
+                    <table>
+                        <thead><tr><th scope="col">Local time</th><th scope="col">Estimated meteors/hour</th></tr></thead>
+                        <tbody id="hourlyTable"></tbody>
+                    </table>
+                </details>
             </div>
 
             <div class="info-section">
-                <h3>About Meteor Shower Viewing</h3>
-                <p>
-                    The viewing quality rating is calculated based on:
-                </p>
-                <ul>
-                    <li><strong>Cloud Cover:</strong> Less cloud coverage means better visibility of meteors</li>
-                    <li><strong>Visibility:</strong> Clear atmospheric conditions improve viewing</li>
-                    <li><strong>Time of Day:</strong> Night hours (sunset to sunrise) are ideal for meteor viewing</li>
-                    <li><strong>Shower Activity:</strong> Peak dates and radiant altitude affect meteor rates</li>
-                </ul>
-                <p class="note">
-                    <strong>Tip:</strong> For best results, select a specific meteor shower to see when it will be most active at your location. The best viewing times are typically after midnight when the Earth is rotating into the meteor stream.
-                </p>
+                <h3>How the estimate works</h3>
+                <p>We start with each tracked shower’s peak rate, reduce it away from the peak, and adjust for radiant height, twilight, moonlight, cloud and visibility. An inactive shower or one below the horizon contributes zero, even under clear skies.</p>
+                <p class="note">These are rough shower estimates. Local light pollution, obstructed horizons, sudden activity changes and sporadic meteors are not modelled.</p>
             </div>
         </div>
     </div>
@@ -90,6 +72,6 @@
         <p>Location data provided by <a href="https://nominatim.openstreetmap.org/" target="_blank">OpenStreetMap Nominatim</a></p>
     </footer>
 
-    <script src="script.js?v=visibility-1"></script>
+    <script src="script.js?v=hourly-1"></script>
 </body>
 </html>

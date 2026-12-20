@@ -1,0 +1,6 @@
+{
+  "name": "meteor-watch",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "astronomy-engine": "2.1.19" }
+}

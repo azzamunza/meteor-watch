@@ -362,3 +362,31 @@ footer p {
         padding: 10px;
     }
 }
+
+.hourly-canvas {
+    max-width: none;
+    height: clamp(15rem, 44vw, 25rem);
+    padding: 0;
+    margin-top: 1rem;
+}
+
+#forecastDay {
+    margin-inline-start: 0.4rem;
+    padding: 0.4rem;
+    font: inherit;
+}
+
+#bestHoursSection {
+    margin: 1rem auto;
+    width: fit-content;
+    text-align: left;
+}
+
+#bestHours {
+    padding-inline-start: 1.4rem;
+}
+
+.hourly-table { margin: 1rem auto; width: fit-content; }
+.hourly-table summary { cursor: pointer; }
+.hourly-table table { margin-top: 0.5rem; border-collapse: collapse; }
+.hourly-table th, .hourly-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #ddd; }

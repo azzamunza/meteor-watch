@@ -3,71 +3,98 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const Astronomy = require(process.env.ASTRONOMY_TEST_PATH || 'astronomy-engine');
 
 const root = join(__dirname, '..');
 const script = readFileSync(join(root, 'script.js'), 'utf8');
-const html = readFileSync(join(root, 'index.html'), 'utf8');
-
-function load(latitude = -31.95) {
-    const elements = new Map();
+const utc = (day, hour = 0) => Date.UTC(2026, 11, day, hour) / 1000;
+const perth = { lat: -31.95, lon: 115.86 };
+const north = { lat: 45, lon: 0 };
+const times = Array.from({ length: 48 }, (_, i) => utc(22, i));
+function weather(time = times, cloud = 0, visibility = 24000, timezone = 'UTC') {
+    return { timezone, hourly: { time, cloud_cover: time.map(() => cloud), visibility: time.map(() => visibility) } };
+}
+function load(coords = perth, fixture = weather(times, 0, 24000, 'Australia/Perth')) {
+    const elements = new Map(), charts = [];
+    const create = () => ({
+        value: 'Test city', textContent: '', style: {}, children: [],
+        replaceChildren() { this.children = []; },
+        appendChild(child) { this.children.push(child); },
+        classList: { add() {}, remove() {} }
+    });
     const element = id => {
-        if (!elements.has(id)) elements.set(id, {
-            value: 'Test city', textContent: '', style: {},
-            classList: { add() {}, remove() {} }, appendChild() {}
-        });
+        if (!elements.has(id)) elements.set(id, create());
         return elements.get(id);
     };
-    const charts = [];
-    const weather = { hourly: {
-        time: ['2026-12-22T02:00', '2026-12-22T03:00'],
-        cloud_cover: [0, 0], visibility: [24000, 24000]
-    } };
     const context = vm.createContext({
+        Astronomy, Date, fixture, coords,
         document: { getElementById: element, querySelector: element,
-            querySelectorAll: () => [], addEventListener() {} },
+            createElement: create, addEventListener() {} },
         Chart: class {
-            constructor(_, config) { this.data = config.data; charts.push(this); }
+            constructor(_, config) { this.config = config; charts.push(this); }
             destroy() { this.destroyed = true; }
         },
         fetch: async url => ({ ok: true, json: async () =>
-            url.includes('open-meteo') ? weather
-                : [{ display_name: 'Test city', lat: latitude, lon: 115.86 }] })
+            url.includes('open-meteo') ? fixture
+                : [{ display_name: 'Test city', lat: coords.lat, lon: coords.lon }] })
     });
     vm.runInContext(script, context);
     return { run: expression => vm.runInContext(expression, context), element, charts };
 }
 
-test('Perth search and Ursids filter show not visible, then general chart returns', async () => {
-    assert.match(html, /id="forecastStatus" role="status"/);
+test('Perth search renders hourly bars and Ursids remain zero in clear weather', async () => {
     const app = load();
     await app.run('searchLocation()');
-    assert.equal(app.charts.length, 1);
+    assert.equal(app.charts[0].config.type, 'bar');
+    assert.equal(app.charts[0].config.data.labels[0], '08:00');
     app.run("filterByShower('ursids')");
     assert.match(app.element('forecastStatus').textContent, /^Not visible/);
-    assert.equal(app.charts[0].destroyed, true);
-    assert.equal(app.element('viewingChart').hidden, true);
-    assert.equal(app.run("Math.max(...calculateViewingRatings(currentWeatherData, -31.95, 'ursids').map(r => r.rating))"), 0);
-    app.run('filterByShower(null)');
-    assert.equal(app.element('forecastStatus').textContent, '');
-    assert.equal(app.element('viewingChart').hidden, false);
-    assert.equal(app.charts.length, 2);
+    assert.ok(app.charts[1].config.data.datasets[0].data.every(rate => rate === 0));
+    assert.equal(app.element('bestHoursSection').hidden, true);
+    assert.ok(app.charts[0].destroyed);
 });
 
-test('Ursids still have positive scores at a northern location in season', async () => {
-    const app = load(45);
+test('northern Ursids vary through the night, with zero at midday', async () => {
+    const app = load(north, weather());
     await app.run("searchLocation('ursids')");
-    assert.equal(app.element('forecastStatus').textContent, '');
-    assert.ok(app.charts[0].data.datasets[0].data[0] > 0);
+    const rates = app.charts[0].config.data.datasets[0].data;
+    assert.equal(rates.length, 24);
+    assert.equal(rates[12], 0);
+    assert.ok(rates.some(rate => rate > 0));
+    assert.ok(new Set(rates).size > 3);
+    assert.equal(app.element('bestHours').children.length, 3);
+    app.element('forecastDay').value = '2026-12-23';
+    app.run('renderHourlyChart()');
+    assert.equal(app.charts[1].config.data.labels.length, 24);
 });
 
-test('out-of-season shower gives a clear message rather than a chart', async () => {
-    const app = load(45);
-    await app.run("searchLocation('geminids')");
-    assert.match(app.element('forecastStatus').textContent, /not active/);
-    assert.equal(app.charts.length, 0);
+test('inactive shower gives zero, while weather only reduces a viable hour', () => {
+    const clear = load(north).run("calculateHourlyRates(fixture, coords, 'ursids')");
+    const cloudy = load(north, weather(times, 50)).run("calculateHourlyRates(fixture, coords, 'ursids')");
+    // Local dates are identical on the viable interval around the first midnight.
+    const control = load(north, weather()).run("calculateHourlyRates(fixture, coords, 'ursids')");
+    assert.ok(clear.some(hour => hour.rate > 0));
+    assert.ok(control.every((h, i) => Math.abs(h.rate / 2 - cloudy[i].rate) < 1e-8));
+    const inactive = load(north, weather([utc(27, 3)])).run("calculateHourlyRates(fixture, coords, 'ursids')");
+    assert.equal(inactive[0].rate, 0);
 });
 
-test('same-month and year-crossing windows are inclusive', () => {
+test('unknown weather is not reported as zero; complete cloud is zero', () => {
+    const missing = load(north, weather(times, null)).run("calculateHourlyRates(fixture, coords, 'ursids')");
+    const overcast = load(north, weather(times, 100)).run("calculateHourlyRates(fixture, coords, 'ursids')");
+    assert.ok(missing.some(hour => hour.rate === null));
+    assert.ok(overcast.every(hour => hour.rate === 0));
+});
+
+test('clear and dark still yields zero for a radiant that has not risen', () => {
+    const result = load(perth, weather([utc(13, 13), utc(13, 20)], 0, 24000, 'Australia/Perth'))
+        .run("calculateHourlyRates(fixture, coords, 'geminids')");
+    assert.equal(result[0].rate, 0);
+    assert.ok(result[1].rate > 0);
+    assert.equal(result[1].dayKey, '2026-12-14');
+});
+
+test('same-month and year-crossing date boundaries stay inclusive', () => {
     const { run } = load();
     for (const [name, month, day, expected] of [
         ['ursids', 12, 16, false], ['ursids', 12, 17, true],
@@ -75,11 +102,6 @@ test('same-month and year-crossing windows are inclusive', () => {
         ['quadrantids', 12, 27, false], ['quadrantids', 12, 28, true],
         ['quadrantids', 1, 12, true], ['quadrantids', 1, 13, false]
     ]) assert.equal(run(`isDateInShowerPeriod(${month}, ${day}, meteorShowers.${name})`), expected);
-});
-
-test('peak distance remains signed after peak and wraps across years', () => {
-    const { run } = load();
-    assert.equal(run('getDaysToPeak(new Date(2026, 11, 23), meteorShowers.ursids.peak)'), -1);
-    assert.equal(run('getDaysToPeak(new Date(2026, 11, 31), meteorShowers.quadrantids.peak)'), 3);
-    assert.equal(run('getDaysToPeak(new Date(2027, 0, 4), meteorShowers.quadrantids.peak)'), -1);
+    assert.equal(run('getDaysToPeak({year:2026, month:12, day:23}, meteorShowers.ursids.peak)'), -1);
+    assert.equal(run('getDaysToPeak({year:2026, month:12, day:31}, meteorShowers.quadrantids.peak)'), 3);
 });

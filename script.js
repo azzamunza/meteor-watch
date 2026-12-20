@@ -1,7 +1,8 @@
 let viewingChart = null;
 let currentCoords = null;
 let currentWeatherData = null;
-let selectedShower = null;
+let hourlyForecast = [];
+let forecastTimezone = 'UTC';
 
 // Major meteor showers database with peak dates and radiant coordinates
 const meteorShowers = {
@@ -93,7 +94,6 @@ async function searchLocation(showerId = null) {
     showLoading();
     hideResults();
     
-    selectedShower = showerId;
     
     try {
         // Geocode the location
@@ -105,7 +105,7 @@ async function searchLocation(showerId = null) {
         currentWeatherData = weatherData;
         
         // Calculate viewing ratings
-        const viewingRatings = calculateViewingRatings(weatherData, coords.lat, showerId);
+        const viewingRatings = calculateHourlyRates(weatherData, coords, showerId);
         
         // Display results
         displayResults(coords, viewingRatings, showerId);
@@ -124,20 +124,9 @@ function filterByShower(showerId) {
         return;
     }
     
-    selectedShower = showerId;
-    
-    // Update active button state
-    document.querySelectorAll('.shower-btn').forEach(btn => {
-        btn.classList.remove('active');
-    });
-    if (showerId) {
-        document.querySelector(`[data-shower="${showerId}"]`)?.classList.add('active');
-    } else {
-        document.querySelector('.shower-btn[data-shower="all"]')?.classList.add('active');
-    }
     
     // Recalculate and display
-    const viewingRatings = calculateViewingRatings(currentWeatherData, currentCoords.lat, showerId);
+    const viewingRatings = calculateHourlyRates(currentWeatherData, currentCoords, showerId);
     displayResults(currentCoords, viewingRatings, showerId);
 }
 
@@ -170,7 +159,7 @@ async function geocodeLocation(location) {
 
 // Get weather data from Open-Meteo API
 async function getWeatherData(lat, lon) {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=cloud_cover,visibility&timezone=auto&forecast_days=7`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=cloud_cover,visibility&timezone=auto&timeformat=unixtime&forecast_hours=168`;
     
     const response = await fetch(url);
     
@@ -182,98 +171,62 @@ async function getWeatherData(lat, lon) {
     return data;
 }
 
-// Calculate viewing ratings based on weather conditions
-function calculateViewingRatings(weatherData, latitude, showerId = null) {
-    const hourly = weatherData.hourly;
-    const times = hourly.time;
-    const cloudCover = hourly.cloud_cover;
-    const visibility = hourly.visibility;
-    const shower = meteorShowers[showerId];
-    const neverRises = shower && !canRadiantRise(latitude, shower.radiant);
-    
-    const ratings = times.map((time, index) => {
-        const date = new Date(time);
-        const hour = date.getHours();
-        
-        // Calculate base rating from cloud cover (0-100, inverted so low cloud = high rating)
-        let rating = 100 - cloudCover[index];
-        
-        // Adjust for visibility (scale visibility to 0-100 range, assuming max useful visibility is 24km)
-        const visibilityMeters = visibility[index];
-        const visibilityKm = visibilityMeters / 1000;
-        const visibilityScore = Math.min(visibilityKm / 24, 1) * 100;
-        
-        // Combine cloud cover (70% weight) and visibility (30% weight)
-        rating = rating * 0.7 + visibilityScore * 0.3;
-        
-        // Night bonus: Best viewing is between 10 PM and 5 AM
-        // Peak viewing around 2-4 AM (after midnight when Earth rotates into meteor stream)
-        let timeBonus = 0;
-        if (hour >= 22 || hour < 6) {
-            if (hour >= 2 && hour < 4) {
-                timeBonus = 20; // Peak viewing time
-            } else if ((hour >= 0 && hour < 2) || (hour >= 4 && hour < 6)) {
-                timeBonus = 15; // Good viewing time
-            } else {
-                timeBonus = 10; // Decent viewing time
-            }
-        } else {
-            // Daytime penalty
-            rating = Math.min(rating, 30);
-        }
-        
-        rating = Math.min(100, rating + timeBonus);
-        
-        if (shower) {
-            const active = isDateInShowerPeriod(date.getMonth() + 1, date.getDate(), shower);
-            rating = neverRises || !active
-                ? 0
-                : Math.max(0, Math.min(100, rating + calculateShowerBonus(date, hour, latitude, shower)));
-        }
-
-        return {
-            time: time,
-            date: date,
-            rating: Math.round(rating),
-            cloudCover: cloudCover[index],
-            visibility: visibilityKm.toFixed(1),
-            shower: showerId
-        };
+// Estimate a count, not a cloud score or a probability.
+function calculateHourlyRates(weather, coords, showerId = null) {
+    const hourly = weather.hourly;
+    if (!hourly?.time?.length) throw new Error('No hourly forecast is currently available.');
+    if (typeof Astronomy === 'undefined') throw new Error('Sky calculations did not load. Please refresh.');
+    const format = new Intl.DateTimeFormat('en-GB', {
+        timeZone: weather.timezone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit'
     });
-    
-    return ratings;
+    const site = new Astronomy.Observer(coords.lat, coords.lon, 0);
+    const selected = showerId ? [meteorShowers[showerId]] : Object.values(meteorShowers);
+    const visible = selected.filter(s => s && canRadiantRise(coords.lat, s.radiant));
+
+    return hourly.time.map((seconds, index) => {
+        const date = new Date(seconds * 1000);
+        const middle = new Date(date.getTime() + 1800000);
+        const parts = Object.fromEntries(format.formatToParts(date).map(p => [p.type, p.value]));
+        const dayKey = `${parts.year}-${parts.month}-${parts.day}`;
+        const month = Number(parts.month), day = Number(parts.day);
+        const result = { date, dayKey, rate: 0 };
+        const active = visible.filter(s => isDateInShowerPeriod(month, day, s));
+        if (!active.length) return result;
+        const darkness = clamp((-bodyAltitude('Sun', middle, site) - 6) / 12);
+        if (!darkness) return result;
+
+        const rotation = Astronomy.Rotation_EQJ_EQD(middle);
+        const potential = active.reduce((sum, shower) => {
+            const sphere = new Astronomy.Spherical(shower.radiant.dec, shower.radiant.ra, 1);
+            const eqj = Astronomy.VectorFromSphere(sphere, Astronomy.MakeTime(middle));
+            const eqd = Astronomy.EquatorFromVector(Astronomy.RotateVector(rotation, eqj));
+            const altitude = Astronomy.Horizon(middle, site, eqd.ra, eqd.dec).altitude;
+            const peakDistance = Math.abs(getDaysToPeak({ year: Number(parts.year), month, day }, shower.peak));
+            // Generic falloff: the catalogue has peak rates, not measured activity curves.
+            const activity = 2 ** (-peakDistance / 2);
+            return sum + shower.zhr * activity * Math.max(0, Math.sin(altitude * Math.PI / 180));
+        }, 0);
+        if (!potential) return result;
+
+        const cloud = hourly.cloud_cover?.[index], visibility = hourly.visibility?.[index];
+        if (!Number.isFinite(cloud) || !Number.isFinite(visibility)) return { ...result, rate: null };
+        const moon = bodyAltitude('Moon', middle, site);
+        const phase = moon > 0 ? Astronomy.Illumination('Moon', middle).phase_fraction : 0;
+        const moonlight = 1 - 0.75 * phase * clamp(moon / 45);
+        const weatherFactor = (1 - clamp(cloud / 100)) * clamp(visibility / 24000);
+        return { ...result, rate: potential * darkness * moonlight * weatherFactor };
+    });
 }
 
-// Calculate bonus based on meteor shower activity and radiant altitude
-function calculateShowerBonus(date, hour, latitude, shower) {
-    let bonus = 0;
-    
-    const daysToPeak = getDaysToPeak(date, shower.peak);
-
-    if (daysToPeak === 0) {
-        bonus += 15; // Peak night bonus
-    } else if (Math.abs(daysToPeak) <= 1) {
-        bonus += 10; // Near peak bonus
-    } else if (Math.abs(daysToPeak) <= 3) {
-        bonus += 5; // Within peak period
-    }
-    
-    // Calculate radiant altitude (simplified)
-    // Higher altitude = better viewing
-    const radiantAltitude = calculateRadiantAltitude(hour, latitude, shower.radiant);
-    
-    if (radiantAltitude > 50) {
-        bonus += 10; // Radiant high in sky
-    } else if (radiantAltitude > 30) {
-        bonus += 5; // Radiant at good altitude
-    } else if (radiantAltitude < 0) {
-        bonus -= 30; // Radiant below horizon
-    }
-    
-    return bonus;
+function clamp(value) {
+    return Math.max(0, Math.min(1, value));
 }
 
-// Check if date is within shower active period
+function bodyAltitude(body, date, observer) {
+    const eq = Astronomy.Equator(body, date, observer, true, true);
+    return Astronomy.Horizon(date, observer, eq.ra, eq.dec).altitude;
+}
+
 function isDateInShowerPeriod(month, day, shower) {
     const key = (m, d) => m * 100 + d;
     const start = key(shower.duration.start.month, shower.duration.start.day);
@@ -286,8 +239,8 @@ function isDateInShowerPeriod(month, day, shower) {
 
 // Signed distance to the nearest annual peak; use calendar days, not elapsed local hours.
 function getDaysToPeak(date, peak) {
-    const year = date.getFullYear();
-    const day = Date.UTC(year, date.getMonth(), date.getDate());
+    const { year, month, day: dayOfMonth } = date;
+    const day = Date.UTC(year, month - 1, dayOfMonth);
     const distances = [-1, 0, 1].map(offset =>
         (Date.UTC(year + offset, peak.month - 1, peak.day) - day) / 86400000
     );
@@ -301,206 +254,97 @@ function canRadiantRise(latitude, radiant) {
     return 90 - Math.abs(latitude - radiant.dec) > 0;
 }
 
-// Simplified radiant altitude calculation
-function calculateRadiantAltitude(hour, latitude, radiant) {
-    // This is a simplified calculation
-    // In reality, you'd need more complex astronomical calculations
-    
-    // Convert hour to hour angle (0-24 maps to 0-360 degrees)
-    const hourAngle = (hour - 12) * 15; // 15 degrees per hour
-    
-    // Simplified altitude formula
-    // altitude = sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(HA)
-    const latRad = latitude * Math.PI / 180;
-    const decRad = radiant.dec * Math.PI / 180;
-    const haRad = hourAngle * Math.PI / 180;
-    
-    const sinAlt = Math.sin(latRad) * Math.sin(decRad) + 
-                   Math.cos(latRad) * Math.cos(decRad) * Math.cos(haRad);
-    
-    const altitude = Math.asin(sinAlt) * 180 / Math.PI;
-    
-    return altitude;
-}
-
-// Display results with radial chart
-function displayResults(coords, ratings, showerId = null) {
-    // Update location info
+// Open on the strongest local day and let the visitor inspect every hour.
+function displayResults(coords, forecast, showerId = null) {
+    hourlyForecast = forecast;
+    forecastTimezone = currentWeatherData.timezone || 'UTC';
     document.getElementById('locationName').textContent = coords.name;
-    document.getElementById('coordinates').textContent = 
-        `Latitude: ${coords.lat.toFixed(4)}°, Longitude: ${coords.lon.toFixed(4)}°`;
-    
-    // Show shower selector
+    document.getElementById('coordinates').textContent =
+        `Latitude: ${coords.lat.toFixed(4)}°, Longitude: ${coords.lon.toFixed(4)}° · ${forecastTimezone}`;
     displayShowerSelector(showerId);
-    
-    // Update chart title based on selected shower
-    const chartTitle = document.querySelector('.chart-container h3');
-    if (showerId && meteorShowers[showerId]) {
-        chartTitle.textContent = `${meteorShowers[showerId].name} Viewing Forecast (Next 7 Days)`;
-        
-        // Show shower info
-        displayShowerInfo(showerId);
-    } else {
-        chartTitle.textContent = 'Best Viewing Times (Next 7 Days)';
-        hideShowerInfo();
-    }
-    
     const shower = meteorShowers[showerId];
-    const notVisible = shower && !canRadiantRise(coords.lat, shower.radiant);
-    const notActive = shower && !ratings.some(({ date }) =>
-        isDateInShowerPeriod(date.getMonth() + 1, date.getDate(), shower)
-    );
-    const status = document.getElementById('forecastStatus');
-    status.textContent = notVisible ? 'Not visible from this location: the radiant never rises above the horizon.'
-        : notActive ? 'This shower is not active during the forecast period.' : '';
-    const canvas = document.getElementById('viewingChart');
-    canvas.hidden = Boolean(status.textContent);
+    document.querySelector('.chart-container h3').textContent =
+        `${shower?.name || 'All tracked showers'}: estimated meteors per hour`;
+    if (shower) displayShowerInfo(showerId);
+    else hideShowerInfo();
 
-    if (canvas.hidden) {
-        if (viewingChart) {
-            viewingChart.destroy();
-            viewingChart = null;
-        }
-    } else {
-        createRadialChart(groupByDay(ratings));
+    const ranked = forecast.filter(hour => hour.rate >= 0.1).sort((a, b) => b.rate - a.rate);
+    document.getElementById('forecastStatus').textContent = shower && !canRadiantRise(coords.lat, shower.radiant)
+        ? 'Not visible from this location: the radiant never rises above the horizon.'
+        : forecast.every(hour => hour.rate === null) ? 'Hourly estimates are unavailable because weather data is missing.'
+        : !ranked.length ? 'No viewing hour reaches 0.1 estimated meteors/hour in this forecast.' : '';
+    const best = document.getElementById('bestHours');
+    best.replaceChildren();
+    const label = new Intl.DateTimeFormat('en-AU', {
+        timeZone: forecastTimezone, weekday: 'short', day: 'numeric', month: 'short',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short'
+    });
+    for (const hour of ranked.slice(0, 3)) {
+        const row = document.createElement('li');
+        row.textContent = `${label.format(hour.date)} · about ${hour.rate.toFixed(1)} meteors/hour`;
+        best.appendChild(row);
     }
-
-    // Show results section
+    document.getElementById('bestHoursSection').hidden = !ranked.length;
+    const picker = document.getElementById('forecastDay');
+    picker.replaceChildren();
+    const dayLabel = new Intl.DateTimeFormat('en-AU', {
+        timeZone: forecastTimezone, weekday: 'long', day: 'numeric', month: 'short'
+    });
+    const days = new Map(forecast.map(hour => [hour.dayKey, hour.date]));
+    for (const [key, date] of days) {
+        const option = document.createElement('option');
+        option.value = key;
+        option.textContent = dayLabel.format(date);
+        picker.appendChild(option);
+    }
+    picker.value = ranked[0]?.dayKey || forecast[0].dayKey;
+    renderHourlyChart();
     showResults();
 }
 
-// Group ratings by day
-function groupByDay(ratings) {
-    const groups = {};
-    
-    ratings.forEach(rating => {
-        const day = rating.date.toLocaleDateString('en-US', { 
-            weekday: 'short', 
-            month: 'short', 
-            day: 'numeric' 
-        });
-        
-        if (!groups[day]) {
-            groups[day] = [];
-        }
-        
-        groups[day].push(rating);
+function renderHourlyChart() {
+    const day = document.getElementById('forecastDay').value;
+    const hours = hourlyForecast.filter(hour => hour.dayKey === day);
+    const format = new Intl.DateTimeFormat('en-AU', {
+        timeZone: forecastTimezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
     });
-    
-    return groups;
-}
-
-// Create radial chart using Chart.js
-function createRadialChart(dayGroups) {
-    const ctx = document.getElementById('viewingChart');
-    
-    // Destroy existing chart if it exists
-    if (viewingChart) {
-        viewingChart.destroy();
-    }
-    
-    // Prepare data for radial chart (polar area chart)
-    const days = Object.keys(dayGroups);
-    
-    // Create chart
-    viewingChart = new Chart(ctx, {
-        type: 'polarArea',
+    if (viewingChart) viewingChart.destroy();
+    viewingChart = new Chart(document.getElementById('viewingChart'), {
+        type: 'bar',
         data: {
-            labels: days,
+            labels: hours.map(hour => format.format(hour.date)),
             datasets: [{
-                label: 'Viewing Quality Rating',
-                data: days.map(day => {
-                    const dayRatings = dayGroups[day];
-                    const nightRatings = dayRatings.filter(r => {
-                        const hour = r.date.getHours();
-                        return hour >= 20 || hour < 6;
-                    });
-                    const avgRating = nightRatings.length > 0 
-                        ? nightRatings.reduce((sum, r) => sum + r.rating, 0) / nightRatings.length
-                        : dayRatings.reduce((sum, r) => sum + r.rating, 0) / dayRatings.length;
-                    return avgRating;
-                }),
-                backgroundColor: days.map(day => {
-                    const dayRatings = dayGroups[day];
-                    const nightRatings = dayRatings.filter(r => {
-                        const hour = r.date.getHours();
-                        return hour >= 20 || hour < 6;
-                    });
-                    const avgRating = nightRatings.length > 0 
-                        ? nightRatings.reduce((sum, r) => sum + r.rating, 0) / nightRatings.length
-                        : dayRatings.reduce((sum, r) => sum + r.rating, 0) / dayRatings.length;
-                    return getRatingColor(avgRating, 0.6);
-                }),
-                borderColor: days.map(day => {
-                    const dayRatings = dayGroups[day];
-                    const nightRatings = dayRatings.filter(r => {
-                        const hour = r.date.getHours();
-                        return hour >= 20 || hour < 6;
-                    });
-                    const avgRating = nightRatings.length > 0 
-                        ? nightRatings.reduce((sum, r) => sum + r.rating, 0) / nightRatings.length
-                        : dayRatings.reduce((sum, r) => sum + r.rating, 0) / dayRatings.length;
-                    return getRatingColor(avgRating, 1);
-                }),
-                borderWidth: 2
+                label: 'Estimated meteors/hour',
+                data: hours.map(hour => hour.rate === null ? null : Number(hour.rate.toFixed(1))),
+                backgroundColor: 'rgba(107, 168, 255, 0.75)',
+                borderRadius: 3
             }]
         },
         options: {
-            responsive: true,
-            maintainAspectRatio: true,
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
             scales: {
-                r: {
-                    beginAtZero: true,
-                    max: 100,
-                    ticks: {
-                        stepSize: 20,
-                        callback: function(value) {
-                            return value;
-                        }
-                    },
-                    pointLabels: {
-                        font: {
-                            size: 12
-                        }
-                    }
-                }
-            },
-            plugins: {
-                legend: {
-                    display: false
-                },
-                tooltip: {
-                    callbacks: {
-                        label: function(context) {
-                            const rating = context.parsed.r.toFixed(1);
-                            let quality = 'Poor';
-                            if (rating >= 90) quality = 'Excellent';
-                            else if (rating >= 70) quality = 'Good';
-                            else if (rating >= 50) quality = 'Fair';
-                            
-                            return `${context.label}: ${rating}/100 (${quality})`;
-                        }
-                    }
-                }
+                x: { title: { display: true, text: 'Local time (start of hour)' }, ticks: { maxTicksLimit: 8 } },
+                y: { beginAtZero: true, suggestedMax: Math.max(1, ...hourlyForecast.map(hour => hour.rate ?? 0)), title: { display: true, text: 'Meteors/hour' } }
             }
         }
     });
-}
-
-// Get color based on rating
-function getRatingColor(rating, alpha) {
-    if (rating >= 90) {
-        return `rgba(76, 175, 80, ${alpha})`; // Green - Excellent
-    } else if (rating >= 70) {
-        return `rgba(139, 195, 74, ${alpha})`; // Light Green - Good
-    } else if (rating >= 50) {
-        return `rgba(255, 193, 7, ${alpha})`; // Yellow - Fair
-    } else {
-        return `rgba(244, 67, 54, ${alpha})`; // Red - Poor
+    const table = document.getElementById('hourlyTable');
+    table.replaceChildren();
+    for (const hour of hours) {
+        const row = document.createElement('tr');
+        for (const text of [format.format(hour.date), hour.rate === null ? 'Unavailable' : hour.rate.toFixed(1)]) {
+            const cell = document.createElement('td');
+            cell.textContent = text;
+            row.appendChild(cell);
+        }
+        table.appendChild(row);
     }
+    const missing = hours.filter(hour => hour.rate === null).length;
+    document.getElementById('forecastCoverage').textContent = missing
+        ? `${missing} hour${missing === 1 ? '' : 's'} without enough weather data to estimate.` : '';
 }
 
-// Display meteor shower selector buttons
 function displayShowerSelector(selectedId) {
     let selectorDiv = document.getElementById('showerSelector');
     
@@ -517,7 +361,7 @@ function displayShowerSelector(selectedId) {
     
     // Create buttons HTML
     let html = '<h3>Select Meteor Shower</h3><div class="shower-buttons">';
-    html += `<button class="shower-btn ${!selectedId ? 'active' : ''}" data-shower="all" onclick="filterByShower(null)">All Conditions</button>`;
+    html += `<button class="shower-btn ${!selectedId ? 'active' : ''}" data-shower="all" onclick="filterByShower(null)">All Tracked Showers</button>`;
     
     Object.keys(meteorShowers).forEach(id => {
         const shower = meteorShowers[id];
